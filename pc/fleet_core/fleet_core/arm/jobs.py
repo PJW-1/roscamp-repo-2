@@ -128,6 +128,7 @@ class ArmJobs:
         if r is None:
             self._out.append(ArmLate(goal_id, FILL, placed=placed,
                                      uncertain=dict(uncertain) if uncertain else None))
+            self._update_stations()
             return
         job = r.job
         r.last, r.job = (job, reason), None
@@ -139,6 +140,7 @@ class ArmJobs:
         uncertain = dict(uncertain or {})
         if not success or job.unlocked_holding or any(c > 0 for c in uncertain.values()):
             self._judge_fill(r, job, reason, uncertain)
+        self._update_stations()
 
     def on_swap_result(self, goal_id, success, took_full, put_empty_done, reason="") -> None:
         self._forget_cleared_job(goal_id)
@@ -324,9 +326,12 @@ class ArmJobs:
                      if r.job and r.job.kind == FILL and r.job.server == server), None)
 
     # ---- 팔이 ERROR이거나 상태 모름이면 그 작업대 배차 · 새 목표를 막음 (팔 관제 합의 ④ · ⑥) ----
+    # 담기가 없는 작업대의 PAUSED 팔도 막는다: 팔이 새 담기를 버린다. 담는 중 PAUSED는 [복구]를 기다림
     def _block_of(self, station) -> str:
         why = [f"{a} ERROR" for a in station.arms if a in self._arm_errors]
         why += [f"{a} state unknown" for a in station.arms if a in self._arm_unknown]
+        if self._fill_owner(station.server) is None:
+            why += [f"{a} PAUSED" for a in station.arms if a in self._arm_paused]
         return ", ".join(why)
 
     def _update_stations(self) -> None:
@@ -357,6 +362,7 @@ class ArmJobs:
                 continue
             if self._expired(job, now):
                 self._give_up(r, job)
+        self._update_stations()
 
     # 보낸 뒤 흐른 시간에서 PAUSED였던 시간을 뺌
     def _run_time(self, job: _Job, now: float) -> float:
@@ -411,6 +417,7 @@ class ArmJobs:
                     self._robots[r.name] = _Robot(r.name)
                 else:
                     r.attempts, r.blocked = 0, ""
+        self._update_stations()
 
     # ---- 출력과 조회 ----
     def take_output(self) -> list:
