@@ -263,6 +263,41 @@ def test_a_parking_robot_whose_spot_was_taken_while_it_waited_chooses_again(orde
     assert world.view("pode1")["node"] == "P-1" and not world.problems
 
 
+def parks_after_outbound(order, pode2, blocked=()):
+    """v7, 11-30 실물 시험처럼 로봇 두 대: pode1이 작업 도크에서 출고하고 주차 자리를 고른다."""
+    world = Harness(layout="v7", starts={"pode1": "W", "pode2": pode2},
+                    params=replace(ON, use_order_model=order))
+    world.report()
+    call = world.call("OUTBOUND", "pode1")
+    assert world.run_until(lambda: world.result_of(call) is not None, 120.0), world.log[-10:]
+    for key in blocked:
+        world.traffic._blocked[key] = world.now + 300.0
+    world.traffic.on_release("pode1")
+    world.step()
+    chosen = world.traffic._robots["pode1"].route.goal
+    assert world.run_until(lambda: world.phase("pode1") == "PARKED", 60.0), world.log[-10:]
+    assert world.view("pode1")["node"] == chosen and not world.problems
+    return chosen
+
+
+@pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
+def test_after_outbound_the_robot_parks_at_the_free_p1(order):
+    """O-04(11-30): P-1이 비었으면 출고 뒤 가장 가까운 P-1로 간다(O_OUT -> E-1 -> P-1)."""
+    assert parks_after_outbound(order, "P-2") == "P-1"
+
+
+@pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
+def test_after_outbound_with_p1_taken_the_robot_parks_at_p2_not_p3(order):
+    """O-04: 다른 로봇이 P-1에 서 있으면 P-3이 아니라 더 가까운 P-2로 간다."""
+    assert parks_after_outbound(order, "P-1") == "P-2"
+
+
+@pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
+def test_after_outbound_p3_is_chosen_only_when_p1_and_p2_are_out_of_reach(order):
+    """O-04: 로봇 두 대에서 P-3을 고르려면 P-1은 남이 쥐고 P-2로 드는 길은 막힘 표시(BLOCKED 10 s 이상)여야 한다."""
+    assert parks_after_outbound(order, "P-1", blocked=[("E-2", "P-2")]) == "P-3"
+
+
 # ---- horizon만 바꾸기, 거절 ----
 
 def test_a_changed_route_ahead_replaces_only_the_horizon():
