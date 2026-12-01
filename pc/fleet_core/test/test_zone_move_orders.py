@@ -298,6 +298,18 @@ def test_after_outbound_p3_is_chosen_only_when_p1_and_p2_are_out_of_reach(order)
     assert parks_after_outbound(order, "P-1", blocked=[("E-2", "P-2")]) == "P-3"
 
 
+@pytest.mark.parametrize("order", [False, True], ids=["order_off", "order_on"])
+def test_a_parking_spot_is_chosen_by_way_cost_not_by_name(order):
+    """O-04: 주차 자리는 이름 순이 아니라 길 값으로 고른다. Q2에 선 로봇은 빈 P-1보다 가까운 P-3으로 간다."""
+    world = Harness(layout="v7", starts={"pode1": "Q2", "pode2": "P-2"},
+                    params=replace(ON, use_order_model=order))
+    world.report()
+    world.step()
+    assert world.traffic._robots["pode1"].route.goal == "P-3"
+    assert world.run_until(lambda: world.phase("pode1") == "PARKED", 60.0), world.log[-10:]
+    assert world.view("pode1")["node"] == "P-3" and not world.problems
+
+
 # ---- horizon만 바꾸기, 거절 ----
 
 def test_a_changed_route_ahead_replaces_only_the_horizon():
