@@ -628,6 +628,26 @@ def test_a_fill_declined_because_of_a_block_is_not_asked_again_until_it_clears()
     assert o.take_output() == [ArmFillCmd("r1", "WORK", "T-1", {"A": 1})]
 
 
+def test_no_fill_is_sent_to_a_paused_arm_and_it_is_asked_once_the_arm_leaves_paused():
+    """담기 없는 작업대 팔이 PAUSED인 동안 FillBasket을 보내지 않고, 풀리면 다시 묻는지 지킨다
+    (2026-11-30 시험 B-01: PAUSED 팔에 보낸 담기를 Phody가 버려 HELD(ARM_FAULT)가 됨)."""
+    core = OrdersAndArm(STATIONS, load_params(), ["r1", "r2"], lambda: 0.0)
+    core.on_order_board("RUN", [T1])
+    core.on_dispatch_result(core._open_calls[0], True, "r1")
+    for a in ("arm_left", "arm_right"):
+        core.on_arm_state(a, "PAUSED", "", False, "b1", True)
+    core.take_output()
+    core.step("r1")
+    out = core.take_output()
+    assert not [c for c in out if type(c).__name__ == "FillCmd"]
+    assert core.order_of("r1") == "T-1"
+    for a in ("arm_left", "arm_right"):
+        core.on_arm_state(a, "IDLE", "", False, "b1", True)
+    core.take_output()
+    core.step("r1")
+    assert [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
+
+
 def test_a_bound_order_ships_all_the_way_during_a_pause():
     """서비스 정지 중에도 이미 담고 있던 운반 건이 SHIPPED와 놓아 주기까지 가는지 지킨다(설계 4.8).
     """

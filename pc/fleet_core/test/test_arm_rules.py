@@ -55,6 +55,37 @@ def test_an_arm_in_error_blocks_its_workcell_until_it_leaves_error():
     assert cmds(jobs.take_output(), "FillCmd")
 
 
+#   담기 없는 작업대의 팔이 PAUSED면 새 담기를 받지 못한다(2026-11-30 시험 B-01)
+def test_a_paused_arm_with_no_fill_blocks_its_workcell_until_it_leaves_paused():
+    jobs, _ = arm()
+    jobs.on_arm_state("arm_right", "PAUSED", "", False, "b1", True)
+    assert blocks(jobs.take_output()) == [("WORK", True)]
+    jobs.on_command(ASK)
+    assert jobs.take_output() == [ArmDeclined("r1")]
+    jobs.on_arm_state("arm_right", "IDLE", "", False, "b1", True)
+    assert blocks(jobs.take_output()) == [("WORK", False)]
+    jobs.on_command(ASK)
+    assert cmds(jobs.take_output(), "FillCmd")
+
+
+def test_a_pause_during_a_fill_does_not_block_the_workcell():
+    jobs, _, _ = filling()
+    jobs.on_arm_state("arm_left", "PAUSED", "", False, "b1", True)
+    assert blocks(jobs.take_output()) == []
+
+
+def test_a_fill_ending_while_its_arm_is_paused_blocks_the_workcell_until_it_leaves_paused():
+    jobs, _, goal = filling()
+    jobs.on_arm_state("arm_left", "PAUSED", "", False, "b1", True)
+    jobs.take_output()
+    jobs.on_fill_result(goal.goal_id, True, {"A": 2, "B": 2}, {})
+    assert blocks(jobs.take_output()) == [("WORK", True)]
+    jobs.on_command(ArmFillCmd("r2", "WORK", "O-005", {"A": 1}))
+    assert jobs.take_output() == [ArmDeclined("r2")]
+    jobs.on_arm_state("arm_left", "IDLE", "", False, "b1", True)
+    assert blocks(jobs.take_output()) == [("WORK", False)]
+
+
 def test_an_arm_error_during_a_fill_gives_it_up_as_an_arm_fault():
     jobs, _, _ = filling()
     jobs.on_arm_state("arm_left", "ERROR", "X", False, "b1", True)
