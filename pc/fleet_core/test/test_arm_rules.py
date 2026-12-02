@@ -186,15 +186,16 @@ def test_a_holding_lock_release_keeps_the_goal_and_holds_it_when_it_ends():
     assert [f.robot for f in faults(out)] == ["r1"]
 
 
-def test_a_holding_lock_release_holds_even_an_operator_abort():
-    """쥔 채 락 해제(안전장치)는 강제 종료보다 먼저 본다: 보류로 끝낸다."""
+def test_an_operator_abort_after_a_holding_lock_release_passes_the_result_without_a_fault():
+    """강제 종료는 쥔 채 락 해제보다 먼저 본다(쥔 것은 못 담음, D-05a): 보류하지 않는다."""
     jobs, _, goal = filling()
     jobs.on_arm_state("arm_left", "PICKING", "", True, "b1", True)
     jobs.on_arm_state("arm_left", "PAUSED", "LOCK_RELEASED", True, "b1", False)
     jobs.take_output()
     jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
     out = jobs.take_output()
-    assert [f.robot for f in faults(out)] == ["r1"] and "FILL_ABORTED" not in codes(out)
+    assert cmds(out, "ArmFillResult")[0].held
+    assert not faults(out) and codes(out) == ["FILL_ABORTED"]
 
 
 def test_a_lock_release_seen_after_the_gripper_opened_counts_within_the_same_goal():

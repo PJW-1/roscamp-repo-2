@@ -530,14 +530,19 @@ class ArmJobs:
         held = any(count > 0 for count in uncertain.values()) or bool(job.unlocked_holding)
         if reason == CANCELED and job.canceled_at is not None and not job.timed_out and not held:
             return  # 관제가 멈춘 목표
-        then = HOLD if job.unlocked_holding else next_after_fill(reason, uncertain, job.timed_out)
+        then = next_after_fill(reason, uncertain, job.timed_out)
+        # 강제 종료는 쥔 채 락 해제보다도 먼저 본다(쥔 것은 못 담음, D-05a)
+        if job.unlocked_holding and then != ABORT:
+            then = HOLD
         if then == RETRY:
             return  # 주문 쪽 ArmFailedCmd로 센다
         if then == ABORT:
             # 결과만 넘긴다. r.last를 비워 주문 쪽 ArmFailedCmd가 재시도로 이어지지 않게 한다
             r.last = None
-            held_note = f", uncertain {uncertain}" if held else ""
-            self._event("WARN", "FILL_ABORTED", f"{job.server}: operator abort{held_note}", r.name)
+            note = f", uncertain {uncertain}" if any(c > 0 for c in uncertain.values()) else ""
+            if job.unlocked_holding:
+                note += f", {job.unlocked_holding} lock released holding an item"
+            self._event("WARN", "FILL_ABORTED", f"{job.server}: operator abort{note}", r.name)
             return
         r.last, r.blocked = None, reason or then
         why = "result unknown after the timeout" if job.timed_out else reason or "no reason"
