@@ -1,16 +1,22 @@
 """팔 관제 합의 (2026-11-27) 중 팔 작업 층(ArmJobs) 몫: 작업대 막힘, 쥔 채 락 해제, 상태 끊김,
 팔 재시작과 [복구], 담기 진행. 주문 쪽이 받는 보고까지만 본다."""
+import pytest
 from core_helpers import cmds, codes
 from fleet_core.arm.jobs import ArmJobs
 from fleet_core.common.commands import (
     RESUME_REFILL,
     RESUME_SET_PAUSE_OFF,
+    FILL,
     ArmDeclined,
+    ArmDropCmd,
     ArmFillCmd,
     ArmFillPlaced,
     ArmFillProgress,
     ArmFillResumed,
+    ArmLate,
+    ArmLost,
     ArmStationBlocked,
+    CancelCmd,
 )
 from fleet_core.common.params import load_params
 from stations import STATIONS
@@ -332,3 +338,51 @@ def test_the_fill_timer_goes_on_from_the_rest_after_resume():
     out = jobs.take_output()
     assert cmds(out, "CancelCmd")[0].goal_id == goal.goal_id
     assert "ROBOT_TIMEOUT" in codes(out) and not faults(out)
+
+
+# ---- 상태가 끊긴 팔의 담기를 강제 일부 출고로 버림 (D-05f-1 시험, 스프린트 5) ----
+#   주문 쪽 force_partial이 ArmDropCmd를 내면 목표를 취소하고 버리며, 다시 연결된 뒤 그 목표의
+#   늦은 결과는 ArmLate로만 넘긴다(취소 대기 arm_cancel_wait_s가 지난 뒤에도)
+def dropped_while_lost():
+    jobs, now, goal = filling()
+    jobs.on_arm_state_lost("arm_left")
+    jobs.take_output()
+    jobs.on_command(ArmDropCmd("r1", False, "O-004", 1))
+    return jobs, now, goal, jobs.take_output()
+
+
+def test_a_drop_while_the_arm_state_is_lost_cancels_and_clears_the_goal():
+    jobs, _, goal, out = dropped_while_lost()
+    assert out == [CancelCmd("workcell", goal.goal_id),
+                   ArmLost("r1", goal.goal_id, "workcell", FILL, cleared=True,
+                           order_id="O-004", bound=1)]
+    assert not jobs.holds(goal.goal_id)
+    assert jobs._block_of(STATIONS["WORK"]) == "arm_left state unknown"
+
+
+@pytest.mark.parametrize("boot", ["b1", "b2"])  # 같은 프로그램 · 재시작
+@pytest.mark.parametrize("wait", [False, True])
+def test_a_late_result_of_the_dropped_goal_after_the_arm_is_back_is_only_late(boot, wait):
+    jobs, now, goal, _ = dropped_while_lost()
+    if wait:
+        now[0] += jobs.params.arm_cancel_wait_s + 1.0
+        jobs.check_timeouts(now[0])
+    jobs.on_arm_state("arm_left", "IDLE", "", False, boot, True)
+    jobs.take_output()
+    jobs.on_fill_result(goal.goal_id, True, {"A": 2, "B": 2}, {})
+    out = jobs.take_output()
+    assert cmds(out, "ArmLate") == [ArmLate(goal.goal_id, FILL, placed={"A": 2, "B": 2})]
+    assert not cmds(out, "ArmFillResult") and not faults(out)
+
+
+def test_a_late_result_of_the_dropped_goal_leaves_the_next_fill_alone():
+    jobs, now, goal, _ = dropped_while_lost()
+    now[0] += jobs.params.arm_cancel_wait_s + 1.0
+    jobs.on_arm_state("arm_left", "IDLE", "", False, "b1", True)
+    jobs.take_output()
+    jobs.on_command(ArmFillCmd("r2", "WORK", "O-005", {"A": 1}))
+    [nxt] = cmds(jobs.take_output(), "FillCmd")
+    jobs.on_fill_result(goal.goal_id, True, {"A": 2, "B": 2}, {})
+    out = jobs.take_output()
+    assert cmds(out, "ArmLate") and not cmds(out, "ArmFillResult")
+    assert jobs.holds(nxt.goal_id)
