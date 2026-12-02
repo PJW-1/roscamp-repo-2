@@ -45,6 +45,10 @@ class OrdersAndArm:
         self.arm.on_arm_state_lost(arm)
         self._settle()
 
+    def on_arm_mode_blocked(self, *args) -> None:
+        self.arm.on_arm_mode_blocked(*args)
+        self._settle()
+
     def on_fill_feedback(self, *args) -> None:
         self.arm.on_fill_feedback(*args)
         self._settle()

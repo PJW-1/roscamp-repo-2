@@ -196,6 +196,12 @@ class FleetManager(ManagerRoute, ManagerViews, ManagerRecord):
         self.arm.on_arm_state_lost(text(arm))
         self._pump()
 
+    # ---- 팔 모드가 시스템 모드와 다름: 그 작업대 배차를 막음 (D-14 ③) ----
+    def set_arm_mode_blocked(self, arm, blocked, detail="") -> None:
+        self._input("set_arm_mode_blocked", arm, blocked, detail)
+        self.arm.on_arm_mode_blocked(text(arm), bool(blocked), text(detail))
+        self._pump()
+
     # ---- 담기 진행: 담은 수가 바뀌면 운반 건 진행 보고 ----
     def on_fill_feedback(self, goal_id, arm, phase, placed_total) -> None:
         self._input("on_fill_feedback", goal_id, arm, phase, placed_total)

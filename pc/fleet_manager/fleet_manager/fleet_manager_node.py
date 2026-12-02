@@ -712,7 +712,7 @@ class FleetManagerNode(Node):
                 f"tick took {took * 1000:.1f} ms, over the {self._tick_period_s * 1000:.0f} ms "
                 f"period ({waiting} events waited, inbox peak {self._inbox.peak})")
 
-    # ---- 운영 모드: set_mode 부르기, 모드가 다른 Pode를 코어에 알리기 ----
+    # ---- 운영 모드: set_mode 부르기, 모드가 다른 Pode · 팔을 코어에 알리기 ----
     def _sync_modes(self, now: float) -> None:
         mode = self._mode_sync.system_mode
         missing = set(self._mode_sync.no_server)
@@ -734,6 +734,8 @@ class FleetManagerNode(Node):
             self.get_logger().warning(f"{robot} has no set_mode server, mode {mode} not told")
         for robot, blocked, detail in self._mode_sync.changes():
             self.core.set_mode_blocked(robot, blocked, detail)
+        for arm, blocked, detail in self._mode_sync.arm_changes():
+            self.core.set_arm_mode_blocked(arm, blocked, detail)
 
     def _mode_answered(self, robot, request_id, future) -> None:
         try:

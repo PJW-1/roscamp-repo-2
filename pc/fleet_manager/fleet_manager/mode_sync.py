@@ -1,4 +1,5 @@
 # ---- 운영 모드 맞추기: /system/mode를 로봇에 알리고, 모드가 다른 Pode는 새 배정에서 뺀다 (IR-73) ----
+# 모드를 보고한 팔이 다르면 그 팔도 같은 규칙으로 막는다(작업대 막기, D-14 ③)
 from __future__ import annotations
 
 import uuid
@@ -15,6 +16,7 @@ NO_SERVER_S = 5.0      # set_mode 서버가 이만큼 없으면 부르지 못해
 @dataclass
 class _Robot:
     blockable: bool
+    arm: bool = False  # 팔: 모드를 보고한 뒤에만 막는다. 보고 전에는 담기 보류만
     seen_at: float | None = None
     boot_id: str = ""
     mode: str = ""
@@ -42,7 +44,7 @@ class ModeSync:
         self._gap_s, self._retry_s, self._answer_s, self._tries = gap_s, retry_s, answer_s, tries
         self._no_server_s = no_server_s
         self._robots = {name: _Robot(True) for name in pods}
-        self._robots.update({name: _Robot(False) for name in arms})
+        self._robots.update({name: _Robot(False, arm=True) for name in arms})
 
     # ---- 입력: 시스템 모드, 로봇 상태, set_mode 답 ----
     def on_system_mode(self, mode: str) -> bool:
@@ -94,7 +96,7 @@ class ModeSync:
                 continue
             differs = r.mode != self.system_mode
             # 답을 기다리는 중이어도 TRIES번 부르고 RETRY_S가 지나면 뺀다
-            if differs and r.blockable and r.block_at is not None and now >= r.block_at:
+            if differs and self._can_block(r) and r.block_at is not None and now >= r.block_at:
                 r.blocked = True
             if pending or not (r.notify or differs) or now < r.next_at:
                 continue
@@ -114,16 +116,27 @@ class ModeSync:
             else:
                 if r.no_server_since is None:
                     r.no_server_since = now
-                if differs and r.blockable and now - r.no_server_since >= self._no_server_s:
+                if differs and self._can_block(r) and now - r.no_server_since >= self._no_server_s:
                     r.blocked = True
                 self.no_server.add(name)
         return calls
 
     def changes(self) -> list[tuple[str, bool, str]]:
         """(Pode, 배정 제외 여부, 까닭). 바뀐 것만 한 번."""
+        return self._changes(lambda r: r.blockable)
+
+    def arm_changes(self) -> list[tuple[str, bool, str]]:
+        """(팔, 작업대 막기 여부, 까닭). 바뀐 것만 한 번."""
+        return self._changes(lambda r: r.arm)
+
+    @staticmethod
+    def _can_block(r: _Robot) -> bool:
+        return r.blockable or (r.arm and bool(r.mode))
+
+    def _changes(self, pick) -> list[tuple[str, bool, str]]:
         out = []
         for name, r in self._robots.items():
-            if r.blockable and r.blocked != r.told:
+            if pick(r) and r.blocked != r.told:
                 r.told = r.blocked
                 why = f"reports {r.mode or 'no mode'}, system {self.system_mode}" if r.blocked else ""
                 out.append((name, r.blocked, why))

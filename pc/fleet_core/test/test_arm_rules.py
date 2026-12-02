@@ -68,6 +68,67 @@ def test_a_paused_arm_with_no_fill_blocks_its_workcell_until_it_leaves_paused():
     assert cmds(jobs.take_output(), "FillCmd")
 
 
+# ---- D-14 ③ · ④ 시스템 모드와 다른 모드를 보고한 팔은 그 작업대를 막음 ----
+def mode_events(out):
+    return [(e.level, e.code, e.robot) for e in out if type(e).__name__ == "EventOut"
+            and e.code.startswith("ROBOT_MODE_")]
+
+
+def test_an_arm_in_another_mode_blocks_its_workcell_until_it_matches():
+    jobs, _ = arm()
+    jobs.on_arm_mode_blocked("arm_right", True, "reports UNKNOWN, system RUN")
+    out = jobs.take_output()
+    assert blocks(out) == [("WORK", True)]
+    assert [b.reason for b in out if isinstance(b, ArmStationBlocked)] == ["arm_right MODE_MISMATCH"]
+    assert mode_events(out) == [("WARN", "ROBOT_MODE_MISMATCH", "arm_right")]
+    jobs.on_command(ASK)
+    assert jobs.take_output() == [ArmDeclined("r1")]
+    jobs.on_arm_mode_blocked("arm_right", False)
+    out = jobs.take_output()
+    assert blocks(out) == [("WORK", False)]
+    assert mode_events(out) == [("INFO", "ROBOT_MODE_MATCHED", "arm_right")]
+    jobs.on_command(ASK)
+    assert cmds(jobs.take_output(), "FillCmd")
+
+
+def test_the_mode_mismatch_event_keeps_the_pode_wording():
+    jobs, _ = arm()
+    jobs.on_arm_mode_blocked("arm_left", True, "reports UNKNOWN, system RUN")
+    [event] = [e for e in jobs.take_output() if type(e).__name__ == "EventOut"]
+    assert event.detail == "reports UNKNOWN, system RUN; no new trips until it matches"
+
+
+def test_a_mode_block_repeated_or_for_an_unknown_arm_says_nothing():
+    jobs, _ = arm()
+    jobs.on_arm_mode_blocked("arm_left", False)
+    jobs.on_arm_mode_blocked("arm_ship_x", True, "x")
+    assert jobs.take_output() == []
+    jobs.on_arm_mode_blocked("arm_left", True, "x")
+    jobs.take_output()
+    jobs.on_arm_mode_blocked("arm_left", True, "x")
+    assert jobs.take_output() == []
+
+
+def test_a_mode_block_during_a_fill_blocks_new_goals_but_leaves_the_fill_running():
+    jobs, _, goal = filling()
+    jobs.on_arm_mode_blocked("arm_left", True, "reports UNKNOWN, system RUN")
+    out = jobs.take_output()
+    assert blocks(out) == [("WORK", True)]
+    assert not faults(out) and not cmds(out, "ArmLost") and not cmds(out, "CancelCmd")
+    jobs.on_fill_result(goal.goal_id, True, {"A": 2, "B": 2}, {})
+    assert cmds(jobs.take_output(), "ArmFillResult")
+
+
+def test_a_workcell_stays_blocked_while_any_reason_is_left():
+    jobs, _ = arm()
+    jobs.on_arm_mode_blocked("arm_left", True, "x")
+    jobs.on_arm_state("arm_right", "ERROR", "X", False, "b1", True)
+    jobs.take_output()
+    jobs.on_arm_mode_blocked("arm_left", False)
+    out = jobs.take_output()
+    assert [b.reason for b in out if isinstance(b, ArmStationBlocked)] == ["arm_right ERROR"]
+
+
 def test_a_pause_during_a_fill_does_not_block_the_workcell():
     jobs, _, _ = filling()
     jobs.on_arm_state("arm_left", "PAUSED", "", False, "b1", True)

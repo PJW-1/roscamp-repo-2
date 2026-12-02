@@ -648,6 +648,23 @@ def test_no_fill_is_sent_to_a_paused_arm_and_it_is_asked_once_the_arm_leaves_pau
     assert [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
 
 
+def test_no_fill_is_sent_while_an_arm_reports_another_mode_and_it_is_asked_once_it_matches():
+    """시스템 모드와 다른 모드를 보고한 팔의 작업대로 담기를 묻지 않고, 모드가 맞으면 다시 묻는지
+    지킨다(D-14 ③)."""
+    core = OrdersAndArm(STATIONS, load_params(), ["r1", "r2"], lambda: 0.0)
+    core.on_order_board("RUN", [T1])
+    core.on_dispatch_result(core._open_calls[0], True, "r1")
+    core.on_arm_mode_blocked("arm_left", True, "reports UNKNOWN, system RUN")
+    core.take_output()
+    core.step("r1")
+    assert not [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
+    assert core.order_of("r1") == "T-1"
+    core.on_arm_mode_blocked("arm_left", False)
+    core.take_output()
+    core.step("r1")
+    assert [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
+
+
 def test_a_bound_order_ships_all_the_way_during_a_pause():
     """서비스 정지 중에도 이미 담고 있던 운반 건이 SHIPPED와 놓아 주기까지 가는지 지킨다(설계 4.8).
     """

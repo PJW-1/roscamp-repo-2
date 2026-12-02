@@ -202,3 +202,27 @@ def test_a_held_fill_the_core_gave_up_on_is_dropped_and_never_sent():
         assert sent == [] and results == [] and fms._held_fills == []
     finally:
         stop()
+
+
+# ---- D-14 ③: 모드가 다른 팔은 코어의 작업대 막기로, Pode 배정 제외로는 넘기지 않는다 ----
+def test_an_arm_in_another_mode_reaches_the_core_as_a_workcell_block_and_clears_when_it_matches():
+    from fleet_manager.mode_sync import NO_SERVER_S, RETRY_S
+
+    fms, _, _, _, stop = node_with_spied_sends()
+    arm_blocks, pode_blocks = [], []
+    fms.core.set_arm_mode_blocked = lambda arm, blocked, detail="": arm_blocks.append((arm, blocked))
+    fms.core.set_mode_blocked = lambda robot, blocked, detail="": pode_blocks.append((robot, blocked))
+    try:
+        fms._mode_sync.on_system_mode("TEST")
+        t = time.monotonic()
+        end = t + NO_SERVER_S + RETRY_S + 0.4  # 시험 그래프에는 팔 set_mode 서버가 없다
+        while t < end:
+            fms._mode_sync.on_state("arm_left", "UNKNOWN", "b-left", t)
+            fms._sync_modes(t)
+            t += 0.2
+        assert arm_blocks == [("arm_left", True)] and pode_blocks == []
+        fms._mode_sync.on_state("arm_left", "TEST", "b-left", t)
+        fms._sync_modes(t)
+        assert arm_blocks == [("arm_left", True), ("arm_left", False)] and pode_blocks == []
+    finally:
+        stop()

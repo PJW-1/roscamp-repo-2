@@ -1,5 +1,6 @@
 """운영 모드 맞추기(IR-73): /system/mode를 받기 전에는 아무것도 안 한다. 받으면 로봇마다 set_mode를 부르고,
-다시 연결되면 다시 부르며, 모드가 다른 채 TRIES번 부르고도 다르면 그 Pode를 배정에서 뺀다. 팔은 빼지 않는다."""
+다시 연결되면 다시 부르며, 모드가 다른 채 TRIES번 부르고도 다르면 그 Pode를 배정에서 뺀다. 팔은 배정에서 빼지
+않고, 모드를 보고한 뒤 다르면 같은 규칙으로 작업대를 막는다(D-14 ③)."""
 import uuid
 
 from fleet_manager.mode_sync import ANSWER_S, NO_SERVER_S, RECONNECT_GAP_S, RETRY_S, TRIES, ModeSync
@@ -103,6 +104,60 @@ def test_an_arm_is_asked_but_never_blocked():
         t += 0.2
     assert asked >= TRIES + 1
     assert s.changes() == []
+    assert s.arm_changes() == []  # 모드를 보고하기 전에는 담기 보류만 (D-14 ③)
+
+
+# ---- D-14 ③: 모드를 보고한 팔이 다르면 Pode와 같은 규칙으로 작업대를 막는다 ----
+def keep_reporting(s, robot, mode, boot, t, until, ready=READY):
+    while t < until:
+        s.on_state(robot, mode, boot, t)
+        for name, request_id in s.due(t, ready):
+            s.on_answer(name, request_id)  # 답은 오지만 모드는 그대로
+        t += 0.2
+    return t
+
+
+def test_an_arm_reporting_another_mode_blocks_its_workcell_and_frees_it_when_it_matches():
+    s = sync()
+    s.on_system_mode("TEST")
+    t = keep_reporting(s, "arm_ship", "UNKNOWN", "a1", 0.0, (TRIES + 1) * RETRY_S)
+    assert [(r, b) for r, b, _ in s.arm_changes()] == [("arm_ship", True)]
+    assert s.changes() == []  # Pode 배정 제외로는 넘기지 않는다
+    s.on_state("arm_ship", "TEST", "a1", t)
+    assert s.arm_changes() == [("arm_ship", False, "")]
+
+
+def test_an_arm_mode_block_says_what_it_reports():
+    s = sync()
+    s.on_system_mode("TEST")
+    keep_reporting(s, "arm_ship", "UNKNOWN", "a1", 0.0, (TRIES + 1) * RETRY_S)
+    [(_, _, why)] = s.arm_changes()
+    assert why == "reports UNKNOWN, system TEST"
+
+
+def test_an_arm_restarted_as_unknown_is_blocked_until_set_mode_brings_it_back():
+    s = sync()
+    s.on_system_mode("TEST")
+    t = keep_reporting(s, "arm_ship", "TEST", "a1", 0.0, 1.0)
+    assert s.arm_changes() == []
+    t = keep_reporting(s, "arm_ship", "UNKNOWN", "a2", t, t + (TRIES + 1) * RETRY_S)
+    assert [(r, b) for r, b, _ in s.arm_changes()] == [("arm_ship", True)]
+    keep_reporting(s, "arm_ship", "TEST", "a2", t, t + 0.4)
+    assert s.arm_changes() == [("arm_ship", False, "")]
+
+
+def test_an_arm_without_a_set_mode_server_is_blocked_like_a_pode():
+    s = sync()
+    s.on_system_mode("TEST")
+    keep_reporting(s, "arm_ship", "UNKNOWN", "a1", 0.0, NO_SERVER_S + RETRY_S + 0.4,
+                   ready=lambda r: False)
+    assert [(r, b) for r, b, _ in s.arm_changes()] == [("arm_ship", True)]
+
+
+def test_an_arm_is_never_blocked_before_the_system_mode_comes():
+    s = sync()
+    keep_reporting(s, "arm_ship", "UNKNOWN", "a1", 0.0, (TRIES + 2) * RETRY_S)
+    assert s.arm_changes() == []
 
 
 def test_a_reconnect_asks_again_even_when_the_mode_matches():

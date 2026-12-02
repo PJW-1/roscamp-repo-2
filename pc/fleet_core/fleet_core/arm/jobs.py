@@ -98,6 +98,7 @@ class ArmJobs:
         self._arm_paused: set[str] = set()
         # 상태가 끊긴 팔, 팔별 boot_id · 쥐고 있음, 작업대 막힘 사유, 재시작으로 버린 목표
         self._arm_unknown: set[str] = set()
+        self._arm_mode_off: set[str] = set()  # 시스템 모드와 다른 모드를 보고한 팔 (D-14 ③)
         self._boot: dict[str, str] = {}
         self._holding: dict[str, bool] = {}
         self._held_goal: dict[str, int] = {}  # 팔 -> holding=true를 마지막으로 본 담기 목표
@@ -160,6 +161,19 @@ class ArmJobs:
         self._arm_unknown.add(arm)
         self._event("WARN", "ARM_STATE_LOST",
                     f"{arm} state unknown: no state within the comm timeout, dispatch blocked", arm)
+        self._update_stations()
+
+    # ---- 팔 모드가 시스템 모드와 다름: 그 작업대 배차를 막음 (D-14 ③ · ④, 담기는 그대로) ----
+    def on_arm_mode_blocked(self, arm, blocked, detail="") -> None:
+        if arm not in self._server_of or (arm in self._arm_mode_off) == blocked:
+            return
+        if blocked:
+            self._arm_mode_off.add(arm)
+            self._event("WARN", "ROBOT_MODE_MISMATCH",
+                        f"{detail}; no new trips until it matches", arm)
+        else:
+            self._arm_mode_off.discard(arm)
+            self._event("INFO", "ROBOT_MODE_MATCHED", "takes new trips again", arm)
         self._update_stations()
 
     # ---- 담기 진행: 담은 수가 늘면 진행 보고 (팔 관제 합의 ⑫) ----
@@ -325,11 +339,12 @@ class ArmJobs:
         return next((r for r in self._robots.values()
                      if r.job and r.job.kind == FILL and r.job.server == server), None)
 
-    # ---- 팔이 ERROR이거나 상태 모름이면 그 작업대 배차 · 새 목표를 막음 (팔 관제 합의 ④ · ⑥) ----
+    # ---- 팔이 ERROR · 상태 모름 · 모드 다름이면 그 작업대 배차 · 새 목표를 막음 (팔 관제 합의 ④ · ⑥, D-14 ③) ----
     # 담기가 없는 작업대의 PAUSED 팔도 막는다: 팔이 새 담기를 버린다. 담는 중 PAUSED는 [복구]를 기다림
     def _block_of(self, station) -> str:
         why = [f"{a} ERROR" for a in station.arms if a in self._arm_errors]
         why += [f"{a} state unknown" for a in station.arms if a in self._arm_unknown]
+        why += [f"{a} MODE_MISMATCH" for a in station.arms if a in self._arm_mode_off]
         if self._fill_owner(station.server) is None:
             why += [f"{a} PAUSED" for a in station.arms if a in self._arm_paused]
         return ", ".join(why)

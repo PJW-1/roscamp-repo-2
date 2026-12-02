@@ -343,3 +343,19 @@ def test_recovery_on_the_way_out_still_heads_to_outbound():
     core.tick()
     assert core.robot_view("r1")["state"] == "TO_OUTBOUND"
     assert core.robot_view("r1")["destination"] == "OUTBOUND"
+
+
+# ---- D-14 ③ · ④: 모드가 다른 팔의 작업대 막기 입력과 알림 ----
+def test_an_arm_mode_block_reaches_the_arm_layer_and_tells_the_operator():
+    core = FleetManager(SITE, load_params(), ["r1"], lambda: 0.0)
+    core.tick()
+    core.set_arm_mode_blocked("arm_left", True, "reports UNKNOWN, system RUN")
+    events = [(e.level, e.code, e.robot) for e in core.tick()
+              if type(e).__name__ == "EventOut"]
+    assert events == [("WARN", "ROBOT_MODE_MISMATCH", "arm_left")]
+    assert core.arm._block_of(SITE.stations["WORK"]) == "arm_left MODE_MISMATCH"
+    core.set_arm_mode_blocked("arm_left", False)
+    events = [(e.level, e.code, e.robot) for e in core.tick()
+              if type(e).__name__ == "EventOut"]
+    assert events == [("INFO", "ROBOT_MODE_MATCHED", "arm_left")]
+    assert core.arm._block_of(SITE.stations["WORK"]) == ""
