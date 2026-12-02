@@ -459,6 +459,16 @@ def test_one_arm_refusing_set_pause_makes_the_resume_rejected(graph):
     assert r[4] == "ROBOT_REJECTED" and r[5].startswith("arm_right:"), r
 
 
+def test_a_resume_on_a_paused_arm_with_no_fill_goes_to_both_arms(graph):
+    """실제 코어: 담기 없는 작업대의 PAUSED 팔도 [복구]로 두 팔에 set_pause(false) (B-01 1-3 ①)."""
+    graph.arm.state = ArmState.STATE_PAUSED
+    assert wait_for(lambda: graph.fms._paused("arm_left"), 5.0)
+    reply = call(graph, RobotCommand, "resume_arm", request_id="U-6", robot_id="arm_left")
+    assert (reply.accepted, reply.reason) == (True, "")
+    assert wait_for(lambda: sorted(graph.paused) == [("arm_left", False), ("arm_right", False)],
+                    5.0), graph.paused
+
+
 def test_an_unanswered_set_pause_is_confirmed_when_the_paused_arm_leaves_paused(graph):
     graph.arm.state = ArmState.STATE_PAUSED
     assert wait_for(lambda: graph.fms._paused("arm_left"), 5.0)

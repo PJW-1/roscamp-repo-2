@@ -204,7 +204,15 @@ class ArmJobs:
             return RESUME_REFILL, ""
         r = self._fill_owner(server)
         if r is None:
-            return "", "ORDER_STATE"
+            # 담기 없는 채우기 작업대의 PAUSED 팔도 푼다: 풀리면 막힘(B-01)도 풀린다 (1-3 ①)
+            paused = [a for s in self._stations.values() if s.action == FILL and s.server == server
+                      for a in s.arms if a in self._arm_paused]
+            if not paused:
+                return "", "ORDER_STATE"
+            self._event("INFO", "ARM_RESUMED",
+                        f"{server}: no fill, {', '.join(paused)} PAUSED: "
+                        "set_pause(false) to both arms", paused[0])
+            return RESUME_SET_PAUSE_OFF, ""
         self._event("INFO", "FILL_RESUMED",
                     f"{server} goal {r.job.goal_id}: set_pause(false) to both arms", r.name)
         return RESUME_SET_PAUSE_OFF, ""

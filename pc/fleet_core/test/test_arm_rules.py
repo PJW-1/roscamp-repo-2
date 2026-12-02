@@ -9,6 +9,7 @@ from fleet_core.common.commands import (
     FILL,
     ArmDeclined,
     ArmDropCmd,
+    ArmFailedCmd,
     ArmFillCmd,
     ArmFillPlaced,
     ArmFillProgress,
@@ -194,8 +195,25 @@ def test_an_operator_abort_after_a_holding_lock_release_passes_the_result_withou
     jobs.take_output()
     jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
     out = jobs.take_output()
-    assert cmds(out, "ArmFillResult")[0].held
-    assert not faults(out) and codes(out) == ["FILL_ABORTED"]
+    [result] = cmds(out, "ArmFillResult")
+    assert result.held and result.reason == "OPERATOR_ABORT"
+    assert not faults(out) and not cmds(out, "ArmFillPaused") and codes(out) == ["FILL_ABORTED"]
+    jobs.on_command(ArmFailedCmd("r1"))
+    assert jobs.take_output() == [] and jobs.attempts("r1") == 0
+
+
+def test_an_operator_abort_after_the_timeout_is_held_even_after_a_holding_lock_release():
+    jobs, now, goal = filling()
+    jobs.on_arm_state("arm_left", "PICKING", "", True, "b1", True)
+    jobs.on_arm_state("arm_left", "PAUSED", "LOCK_RELEASED", True, "b1", False)
+    jobs.on_arm_state("arm_left", "PICKING", "", True, "b1", True)
+    jobs.take_output()
+    now[0] = jobs.params.fill_timeout_s + 0.5
+    jobs.check_timeouts(now[0])
+    assert "ROBOT_TIMEOUT" in codes(jobs.take_output())
+    jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
+    out = jobs.take_output()
+    assert [f.robot for f in faults(out)] == ["r1"] and "FILL_ABORTED" not in codes(out)
 
 
 def test_a_lock_release_seen_after_the_gripper_opened_counts_within_the_same_goal():
@@ -292,6 +310,24 @@ def test_resume_refusals():
     jobs, _ = arm()
     assert jobs.on_resume_arm("arm_nowhere") == ("", "NOT_FOUND")
     assert jobs.on_resume_arm("arm_left") == ("", "ORDER_STATE")
+
+
+#   담기 없는 작업대의 PAUSED 팔도 [복구]로 두 팔에 set_pause(false)를 보낸다 (B-01 1-3 ①)
+def test_resume_on_a_paused_arm_with_no_fill_unpauses_both_arms():
+    jobs, _ = arm()
+    jobs.on_arm_state("arm_right", "PAUSED", "", False, "b1", True)
+    jobs.take_output()
+    assert jobs.on_resume_arm("arm_left") == (RESUME_SET_PAUSE_OFF, "")
+    assert codes(jobs.take_output()) == ["ARM_RESUMED"]
+    jobs.on_arm_state("arm_right", "IDLE", "", False, "b1", True)
+    assert blocks(jobs.take_output()) == [("WORK", False)]
+
+
+def test_resume_on_a_paused_swap_arm_is_still_refused():
+    jobs, _ = arm()
+    jobs.on_arm_state("arm_ship", "PAUSED", "", False, "b1", True)
+    jobs.take_output()
+    assert jobs.on_resume_arm("arm_ship") == ("", "ORDER_STATE")
 
 
 # ---- ⑫ 담기 진행: 담은 수는 마지막 feedback ----
