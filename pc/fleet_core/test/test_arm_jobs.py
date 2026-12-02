@@ -421,3 +421,33 @@ def test_not_ready_is_the_one_failure_that_is_tried_again():
     now[0] += jobs.params.arm_retry_wait_s
     jobs.on_command(ASK_FILL)
     assert cmds(jobs.take_output(), "FillCmd")
+
+
+# ---- 개발자 강제 종료 OPERATOR_ABORT (D-05 · D-05a · D-07): 결과만 넘기고 고장 · 일시 중지 · 재시도 없음 ----
+@pytest.mark.parametrize(("placed", "uncertain"), [
+    ({"A": 1}, {}),        # 담은 것 1개 이상
+    ({}, {}),              # 0개
+    ({"A": 1}, {"C": 1}),  # 쥔 상품이 있어도 보류하지 않는다
+])
+def test_an_operator_abort_passes_the_result_without_a_fault_a_pause_or_a_retry(placed, uncertain):
+    jobs, now, goal = started(ASK_FILL)
+    jobs.on_fill_result(goal.goal_id, False, placed, {}, "OPERATOR_ABORT", placed, uncertain)
+    out = jobs.take_output()
+    assert cmds(out, "ArmFillResult") == [ArmFillResult(
+        "r1", False, placed, "OPERATOR_ABORT", {}, placed, uncertain)]
+    assert not cmds(out, "ArmFault") and not cmds(out, "ArmFillPaused")
+    assert codes(out) == ["FILL_ABORTED"]
+    jobs.on_command(ArmFailedCmd("r1"))
+    assert jobs.take_output() == [] and jobs.attempts("r1") == 0
+    now[0] += jobs.params.arm_retry_wait_s + 1.0
+    jobs.check_timeouts(now[0])
+    assert jobs.take_output() == []
+
+
+def test_an_operator_abort_after_the_timeout_is_held_as_before():
+    jobs, _, goal, _ = timed_out()
+    jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
+    out = jobs.take_output()
+    assert cmds(out, "ArmFault") == [ArmFault(
+        "r1", FILL, "workcell", "workcell: result unknown after the timeout")]
+    assert codes(out) == ["FILL_FAILED"]

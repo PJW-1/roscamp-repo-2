@@ -68,6 +68,18 @@ def test_a_paused_arm_with_no_fill_blocks_its_workcell_until_it_leaves_paused():
     assert cmds(jobs.take_output(), "FillCmd")
 
 
+#   개발자 강제 종료 뒤 팔이 PAUSED로 남으면 작업대는 막힌 채로 둔다 (D-07, B-01)
+def test_an_operator_abort_leaving_its_arm_paused_keeps_the_workcell_blocked():
+    jobs, _, goal = filling()
+    jobs.on_arm_state("arm_left", "PAUSED", "", False, "b1", True)
+    jobs.take_output()
+    jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
+    out = jobs.take_output()
+    assert blocks(out) == [("WORK", True)] and not faults(out)
+    jobs.on_command(ASK)
+    assert jobs.take_output() == [ArmDeclined("r1")]
+
+
 # ---- D-14 ③ · ④ 시스템 모드와 다른 모드를 보고한 팔은 그 작업대를 막음 ----
 def mode_events(out):
     return [(e.level, e.code, e.robot) for e in out if type(e).__name__ == "EventOut"
@@ -166,6 +178,17 @@ def test_a_holding_lock_release_keeps_the_goal_and_holds_it_when_it_ends():
     out = jobs.take_output()
     assert cmds(out, "ArmFillResult")[0].held
     assert [f.robot for f in faults(out)] == ["r1"]
+
+
+def test_a_holding_lock_release_holds_even_an_operator_abort():
+    """쥔 채 락 해제(안전장치)는 강제 종료보다 먼저 본다: 보류로 끝낸다."""
+    jobs, _, goal = filling()
+    jobs.on_arm_state("arm_left", "PICKING", "", True, "b1", True)
+    jobs.on_arm_state("arm_left", "PAUSED", "LOCK_RELEASED", True, "b1", False)
+    jobs.take_output()
+    jobs.on_fill_result(goal.goal_id, False, {"A": 1}, {}, "OPERATOR_ABORT")
+    out = jobs.take_output()
+    assert [f.robot for f in faults(out)] == ["r1"] and "FILL_ABORTED" not in codes(out)
 
 
 def test_a_lock_release_seen_after_the_gripper_opened_counts_within_the_same_goal():

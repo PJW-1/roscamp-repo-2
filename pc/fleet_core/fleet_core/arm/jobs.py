@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from fleet_core.arm.fill_outcome import HOLD, PAUSE, RETRY, next_after_fill
+from fleet_core.arm.fill_outcome import ABORT, HOLD, PAUSE, RETRY, next_after_fill
 from fleet_core.common.commands import (
     FILL,
     RESUME_REFILL,
@@ -533,6 +533,12 @@ class ArmJobs:
         then = HOLD if job.unlocked_holding else next_after_fill(reason, uncertain, job.timed_out)
         if then == RETRY:
             return  # 주문 쪽 ArmFailedCmd로 센다
+        if then == ABORT:
+            # 결과만 넘긴다. r.last를 비워 주문 쪽 ArmFailedCmd가 재시도로 이어지지 않게 한다
+            r.last = None
+            held_note = f", uncertain {uncertain}" if held else ""
+            self._event("WARN", "FILL_ABORTED", f"{job.server}: operator abort{held_note}", r.name)
+            return
         r.last, r.blocked = None, reason or then
         why = "result unknown after the timeout" if job.timed_out else reason or "no reason"
         detail = f"{job.server}: {why}"
