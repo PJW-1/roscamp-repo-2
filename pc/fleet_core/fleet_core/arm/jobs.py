@@ -205,8 +205,9 @@ class ArmJobs:
         r = self._fill_owner(server)
         if r is None:
             # 담기 없는 채우기 작업대의 PAUSED 팔도 푼다: 풀리면 막힘(B-01)도 풀린다 (1-3 ①)
+            # 상태가 끊긴 팔은 마지막 보고가 PAUSED여도 지금 상태를 모르므로 세지 않는다
             paused = [a for s in self._stations.values() if s.action == FILL and s.server == server
-                      for a in s.arms if a in self._arm_paused]
+                      for a in s.arms if a in self._arm_paused and a not in self._arm_unknown]
             if not paused:
                 return "", "ORDER_STATE"
             self._event("INFO", "ARM_RESUMED",

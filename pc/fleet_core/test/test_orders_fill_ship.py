@@ -2,6 +2,7 @@ import pytest
 from fleet_core.common.commands import (
     CANCELED,
     HELD,
+    TRIP_TRANSPORTING,
     TRIP_ASSIGNED,
     ArmDeclined,
     ArmFailedCmd,
@@ -669,25 +670,33 @@ def test_no_fill_is_sent_while_an_arm_reports_another_mode_and_it_is_asked_once_
 
 
 # 주문 코어 OPERATOR_ABORT(TT-60)가 들어오기 전에는 실패하는 것이 맞다. TT-60 위로 옮겨 통과하면 표시를 지운다
-@pytest.mark.xfail(strict=True, reason="TT-60 전: 주문 코어가 OPERATOR_ABORT를 몰라 남은 상품으로 다시 묻는다")
-@pytest.mark.parametrize("placed", [{"A": 1}, {}])
-def test_an_operator_abort_ends_the_fill_without_asking_again(placed):
-    """개발자 강제 종료(D-05 · D-07): 담은 것이 있으면 일부 출고, 0개면 취소로 끝나고 다시 담지 않으며
-    HELD로 보내지 않는지 지킨다. 팔 쪽 처리와 주문 코어(TT-60)가 함께 있어야 통과한다."""
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="TT-60 전: 주문 코어가 OPERATOR_ABORT를 몰라 남은 상품으로 다시 묻는다")
+@pytest.mark.parametrize(("placed", "uncertain"), [
+    ({"A": 1}, {}),        # 일부 출고
+    ({"A": 1}, {"A": 1}),  # 쥔 상품은 못 담음으로 보고 일부 출고 (D-05a)
+    ({}, {}),              # 취소
+])
+def test_an_operator_abort_ends_the_fill_without_asking_again(placed, uncertain):
+    """개발자 강제 종료(D-05 · D-07): 담은 것이 있으면 출고로 넘어가고, 0개면 취소로 끝나며, 다시 담지
+    않고 HELD로 보내지 않는지 지킨다. 팔 쪽 처리와 주문 코어(TT-60)가 함께 있어야 통과한다."""
     core = OrdersAndArm(STATIONS, load_params(), ["r1", "r2"], lambda: 0.0)
     core.on_order_board("RUN", [OrderRecord("T-1", {"A": 2})])
     core.on_dispatch_result(core._open_calls[0], True, "r1")
     core.take_output()
     core.step("r1")
     [fill] = [c for c in core.take_output() if type(c).__name__ == "FillCmd"]
-    core.on_fill_result(fill.goal_id, False, placed, {}, "OPERATOR_ABORT", placed, {})
+    core.on_fill_result(fill.goal_id, False, placed, {}, "OPERATOR_ABORT", placed, uncertain)
     out = core.take_output()
     core.step("r1")
     out += core.take_output()
     assert not [c for c in out if type(c).__name__ == "FillCmd"]
     finals = [c.status for c in out if type(c).__name__ == "ReportOrderCmd"]
+    trips = [c.status for c in out if type(c).__name__ == "ReportTripCmd"]
     assert HELD not in finals
-    if not placed:
+    if placed:
+        assert TRIP_TRANSPORTING in trips and CANCELED not in finals
+    else:
         assert finals == [CANCELED]
 
 

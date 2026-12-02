@@ -323,6 +323,14 @@ def test_resume_on_a_paused_arm_with_no_fill_unpauses_both_arms():
     assert blocks(jobs.take_output()) == [("WORK", False)]
 
 
+def test_resume_on_an_arm_whose_state_was_lost_while_paused_is_refused():
+    jobs, _ = arm()
+    jobs.on_arm_state("arm_right", "PAUSED", "", False, "b1", True)
+    jobs.on_arm_state_lost("arm_right")
+    jobs.take_output()
+    assert jobs.on_resume_arm("arm_left") == ("", "ORDER_STATE")
+
+
 def test_resume_on_a_paused_swap_arm_is_still_refused():
     jobs, _ = arm()
     jobs.on_arm_state("arm_ship", "PAUSED", "", False, "b1", True)
